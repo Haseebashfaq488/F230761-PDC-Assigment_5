@@ -1,18 +1,21 @@
-"""Parallel Performance Analyzer — Phase 1: Serial Monte-Carlo Pi Baseline.
+"""Parallel Performance Analyzer — Monte-Carlo Estimation of Pi.
 
 Workload (Option 3):
     Monte-Carlo estimation of pi using n uniformly distributed 2D samples
     in the unit square [0, 1) x [0, 1).
 
-Phase 1 implements the fastest single-threaded serial implementation (T_S)
-using NumPy's high-throughput SFC64 BitGenerator, preallocated L3-cache-sized
-buffers, and in-place vectorized arithmetic so peak memory stays ~2 MB while
-avoiding per-batch allocator overhead even at n = 10^8.
+Implements both:
+    - Single-threaded serial baseline (T_S) using NumPy's SFC64 BitGenerator,
+      preallocated L3-cache-sized buffers, and in-place vectorized arithmetic.
+    - Multiprocessing parallel worker pool using independent SeedSequence
+      streams per worker process.
 """
 
 from __future__ import annotations
 
 import argparse
+import multiprocessing
+import multiprocessing.pool
 import statistics
 import time
 from typing import Sequence
@@ -21,6 +24,7 @@ import numpy as np
 
 WORKLOAD_NAME = "monte_carlo_pi"
 PROBLEM_SIZES: tuple[int, ...] = (10**6, 10**7, 10**8)
+PROCESS_COUNTS: tuple[int, ...] = (1, 2, 4, 8)
 DEFAULT_REPEATS = 5
 CHUNK_SIZE = 131_072
 
@@ -60,6 +64,43 @@ def estimate_pi_serial(n: int, seed: int = 42) -> float:
     """Estimate pi serially using n Monte-Carlo samples."""
     inside = count_points_inside_circle(n, seed=seed)
     return 4.0 * inside / n
+
+
+def split_work(n: int, p: int) -> list[int]:
+    """Divide n total samples across p workers as evenly as possible."""
+    if n <= 0:
+        raise ValueError(f"Sample count n must be positive, got {n}")
+    if p <= 0:
+        raise ValueError(f"Process count p must be positive, got {p}")
+    base, rem = divmod(n, p)
+    return [base + (1 if idx < rem else 0) for idx in range(p)]
+
+
+def _worker_count_inside(task: tuple[int, np.random.SeedSequence]) -> int:
+    """Top-level multiprocessing worker computing quarter-circle hits for one chunk."""
+    chunk_n, child_seed = task
+    return count_points_inside_circle(chunk_n, seed=child_seed)
+
+
+def estimate_pi_parallel(
+    n: int,
+    p: int,
+    seed: int = 42,
+    pool: multiprocessing.pool.Pool | None = None,
+) -> float:
+    """Estimate pi in parallel using p worker processes and independent SeedSequences."""
+    chunks = [c for c in split_work(n, p) if c > 0]
+    child_seeds = np.random.SeedSequence(seed).spawn(len(chunks))
+    tasks = list(zip(chunks, child_seeds))
+
+    if pool is not None:
+        counts = pool.map(_worker_count_inside, tasks)
+    else:
+        with multiprocessing.Pool(processes=len(tasks)) as local_pool:
+            counts = local_pool.map(_worker_count_inside, tasks)
+
+    total_inside = sum(counts)
+    return 4.0 * total_inside / n
 
 
 def benchmark_serial(
@@ -104,12 +145,17 @@ def benchmark_serial(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Parallel Performance Analyzer (Phase 1: Serial Monte-Carlo pi baseline)"
+        description="Parallel Performance Analyzer (Monte-Carlo pi)"
     )
     parser.add_argument(
         "--serial-check",
         action="store_true",
         help="Run serial baseline timings for n = 10^6, 10^7, 10^8.",
+    )
+    parser.add_argument(
+        "--parallel-check",
+        action="store_true",
+        help="Run a quick accuracy & timing verification across p = 1, 2, 4, 8.",
     )
     parser.add_argument(
         "--repeats",
@@ -119,8 +165,16 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    # In Phase 1, running `python src/main.py` executes the serial baseline check.
-    _ = benchmark_serial(repeats=args.repeats)
+    if args.parallel_check:
+        test_n = 10_000_000
+        print(f"Workload: {WORKLOAD_NAME} (Parallel check, n = {test_n:,d})")
+        for p in PROCESS_COUNTS:
+            t0 = time.perf_counter()
+            pi_est = estimate_pi_parallel(test_n, p=p, seed=2026)
+            elapsed = time.perf_counter() - t0
+            print(f"  p={p} | time={elapsed:.6f}s | pi={pi_est:.6f}")
+    else:
+        _ = benchmark_serial(repeats=args.repeats)
 
 
 if __name__ == "__main__":
