@@ -65,7 +65,7 @@
 
 ### Phase 6 — Documentation, Analysis, & Final Verification (Session 6, T + 10h)
 - Complete `README.md` with hardware/OS specs, one-command usage, copied terminal metrics table, inline figures, and a $\ge 250$-word PDC performance analysis covering overhead sources, efficiency trends, scalability limits, and Amdahl's serial fraction.
-- Perform full clean run (`python src/main.py`), verify all outputs, and finalize repository for submission (`PDCA4-F230761.zip` including `.git`).
+- Perform full clean run (`python src/main.py`), verify all outputs, and finalize repository for submission (`PDCA5-F230761.zip` including `.git`).
 - **Commits:**
   1. `Update README with full benchmark results, inline figures, and PDC analysis`
   2. `Finalize end-to-end verification and submission readiness`

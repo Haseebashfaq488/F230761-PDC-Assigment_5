@@ -1,6 +1,6 @@
 # Parallel Performance Analyzer — Monte-Carlo Estimation of π
 
-**Course:** Parallel & Distributed Computing (PDC) — Assignment 4 / Question 3  
+**Course:** Parallel & Distributed Computing (PDC) — Assignment 5 / Question 3  
 **Roll No:** F230761  
 **Chosen Workload:** Option 3 — Monte-Carlo estimation of $\pi$ with $n$ samples ($n \in \{10^6, 10^7, 10^8\}$)
 
