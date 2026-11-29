@@ -232,6 +232,32 @@ def run_benchmarks(
     return saved
 
 
+def _import_pipeline_modules():
+    """Import sibling metrics and plot modules lazily (avoids worker import overhead)."""
+    try:
+        import metrics
+        import plot
+    except ImportError:
+        from src import metrics, plot
+    return metrics, plot
+
+
+def run_end_to_end(
+    repeats: int = DEFAULT_REPEATS,
+    skip_bench: bool = False,
+) -> None:
+    """Execute benchmarks -> metrics engine -> automated plots end-to-end."""
+    if not skip_bench:
+        _ = run_benchmarks(repeats=repeats)
+
+    metrics_mod, plot_mod = _import_pipeline_modules()
+    _ = metrics_mod.run_metrics()
+    plot_paths = plot_mod.generate_all_plots()
+    print("\nGenerated plots:")
+    for path in plot_paths:
+        print(f"  - {path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Parallel Performance Analyzer (Monte-Carlo pi)"
@@ -245,6 +271,11 @@ def main() -> None:
         "--parallel-check",
         action="store_true",
         help="Run a quick accuracy & timing verification across p = 1, 2, 4, 8.",
+    )
+    parser.add_argument(
+        "--skip-bench",
+        action="store_true",
+        help="Reuse existing results/raw_timings.csv and regenerate metrics & plots.",
     )
     parser.add_argument(
         "--repeats",
@@ -265,7 +296,7 @@ def main() -> None:
             elapsed = time.perf_counter() - t0
             print(f"  p={p} | time={elapsed:.6f}s | pi={pi_est:.6f}")
     else:
-        _ = run_benchmarks(repeats=args.repeats)
+        run_end_to_end(repeats=args.repeats, skip_bench=args.skip_bench)
 
 
 if __name__ == "__main__":
