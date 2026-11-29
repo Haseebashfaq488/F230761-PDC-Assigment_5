@@ -6,6 +6,7 @@ publication-quality matplotlib figures into figures/:
     - speedup_vs_p.png        : Speedup S vs. p with ideal linear speedup line
     - efficiency_vs_p.png     : Efficiency E vs. p
     - overhead_vs_p.png       : Total overhead T_o (s) vs. p
+    - dashboard.png           : Combined 2x2 summary dashboard of all 4 plots
 """
 
 from __future__ import annotations
@@ -240,9 +241,50 @@ def generate_individual_plots(
     return [_save_single_plot(fn, series, path) for fn, path in specs]
 
 
+def generate_dashboard_plot(
+    metrics_csv: Path = DEFAULT_METRICS_CSV,
+    output_path: Path = DEFAULT_FIGURES_DIR / "dashboard.png",
+) -> Path:
+    """Generate a single 2x2 summary dashboard figure combining all 4 plots."""
+    series = load_metrics_series(metrics_csv)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, axes = plt.subplots(2, 2, figsize=(13.6, 9.2), dpi=160)
+    draw_execution_time(axes[0, 0], series)
+    draw_speedup(axes[0, 1], series)
+    draw_efficiency(axes[1, 0], series)
+    draw_overhead(axes[1, 1], series)
+
+    fig.suptitle(
+        "Parallel Performance Analyzer Dashboard — Monte-Carlo Pi Estimation",
+        fontsize=14,
+        fontweight="bold",
+        y=0.985,
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.96), h_pad=2.4, w_pad=2.2)
+    fig.savefig(output_path, dpi=160, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
+def generate_all_plots(
+    metrics_csv: Path = DEFAULT_METRICS_CSV,
+    figures_dir: Path = DEFAULT_FIGURES_DIR,
+) -> list[Path]:
+    """Generate all 4 individual plots plus the 2x2 summary dashboard."""
+    paths = generate_individual_plots(metrics_csv=metrics_csv, figures_dir=figures_dir)
+    paths.append(
+        generate_dashboard_plot(
+            metrics_csv=metrics_csv,
+            output_path=figures_dir / "dashboard.png",
+        )
+    )
+    return paths
+
+
 def main() -> None:
-    paths = generate_individual_plots()
-    print("Generated individual plots:")
+    paths = generate_all_plots()
+    print("Generated all performance plots:")
     for path in paths:
         print(f"  - {path}")
 
