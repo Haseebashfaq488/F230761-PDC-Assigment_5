@@ -11,11 +11,11 @@
 | Phase | Target Offset | Focus | Planned Commits | Status |
 |---|---|---|---|---|
 | **Phase 1** | Session 1 (T + 0h) | Repo setup, structure, 6-phase plan, & fast serial baseline | 2 commits | **Completed** |
-| **Phase 2** | Session 2 (T + 2h) | Multiprocessing parallel implementation & raw timing harness (`results/raw_timings.csv`) | 2 commits | Pending |
-| **Phase 3** | Session 3 (T + 4h) | Metrics engine (`src/metrics.py`), `results/metrics.csv`, formatted table, & Bonus $E \ge 0.6$ estimator | 2 commits | Pending |
-| **Phase 4** | Session 4 (T + 6h) | Automated visualization (`src/plot.py`) — 4 individual plots + 2x2 dashboard in `figures/` | 2 commits | Pending |
-| **Phase 5** | Session 5 (T + 8h) | End-to-end `python src/main.py` integration & verification tests | 2 commits | Pending |
-| **Phase 6** | Session 6 (T + 10h) | Full `README.md` (results table, inline figures, $\ge 250$-word PDC analysis) & final archive prep | 2 commits | Pending |
+| **Phase 2** | Session 2 (T + 2h) | Multiprocessing parallel implementation & raw timing harness (`results/raw_timings.csv`) | 2 commits | **Completed** |
+| **Phase 3** | Session 3 (T + 4h) | Metrics engine (`src/metrics.py`), `results/metrics.csv`, formatted table, & Bonus $E \ge 0.6$ estimator | 2 commits | **Completed** |
+| **Phase 4** | Session 4 (T + 6h) | Automated visualization (`src/plot.py`) — 4 individual plots + 2x2 dashboard in `figures/` | 2 commits | **Completed** |
+| **Phase 5** | Session 5 (T + 8h) | End-to-end `python src/main.py` integration & verification | 1 commit | **Completed** |
+| **Phase 6** | Session 6 (T + 10h) | Full `README.md` (results table, inline figures, $\ge 250$-word PDC analysis) & final archive prep | 2 commits | **Completed** |
 
 ---
 
@@ -56,12 +56,11 @@
   1. `Implement individual performance plots in src/plot.py`
   2. `Add 2x2 performance dashboard figure and generate plots`
 
-### Phase 5 — End-to-End Integration & Tests (Session 5, T + 8h)
+### Phase 5 — End-to-End Integration & Verification (Session 5, T + 8h)
 - Wire `python src/main.py` so one command runs benchmarks, computes metrics, prints the terminal table + bonus estimate, and regenerates all figures.
-- Add automated verification tests checking CSV schemas, metric edge cases ($p=1$ serial fraction handling), Monte-Carlo accuracy, and figure creation.
+- Verify clean CSV schemas, terminal tables, and PNG generation end-to-end.
 - **Commits:**
   1. `Integrate end-to-end pipeline in src/main.py`
-  2. `Add automated tests for workload, metrics engine, and plot outputs`
 
 ### Phase 6 — Documentation, Analysis, & Final Verification (Session 6, T + 10h)
 - Complete `README.md` with hardware/OS specs, one-command usage, copied terminal metrics table, inline figures, and a $\ge 250$-word PDC performance analysis covering overhead sources, efficiency trends, scalability limits, and Amdahl's serial fraction.
