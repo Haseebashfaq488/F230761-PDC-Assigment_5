@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import csv
 from collections import defaultdict
+import math
 from pathlib import Path
 import statistics
+from typing import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RAW_CSV = REPO_ROOT / "results" / "raw_timings.csv"
@@ -131,3 +133,211 @@ def compute_metrics_rows(
             )
 
     return rows
+
+
+def save_metrics_csv(
+    rows: Sequence[dict[str, float | int | str | None]],
+    output_csv: Path = DEFAULT_METRICS_CSV,
+) -> Path:
+    """Write computed performance metrics to results/metrics.csv."""
+    output_csv.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = [
+        "workload",
+        "n",
+        "p",
+        "t_s",
+        "t_p",
+        "speedup",
+        "efficiency",
+        "cost",
+        "total_overhead",
+        "serial_fraction",
+    ]
+    with output_csv.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows:
+            sf = row["serial_fraction"]
+            writer.writerow(
+                {
+                    "workload": row["workload"],
+                    "n": row["n"],
+                    "p": row["p"],
+                    "t_s": f"{float(row['t_s']):.8f}",
+                    "t_p": f"{float(row['t_p']):.8f}",
+                    "speedup": f"{float(row['speedup']):.6f}",
+                    "efficiency": f"{float(row['efficiency']):.6f}",
+                    "cost": f"{float(row['cost']):.8f}",
+                    "total_overhead": f"{float(row['total_overhead']):.8f}",
+                    "serial_fraction": "" if sf is None else f"{float(sf):.6f}",
+                }
+            )
+    return output_csv
+
+
+def format_metrics_table(rows: Sequence[dict[str, float | int | str | None]]) -> str:
+    """Format all computed metrics as an aligned ASCII table for terminal display."""
+    header = (
+        f"{'n':>12} | {'p':>3} | {'T_S (s)':>9} | {'T_P (s)':>9} | "
+        f"{'Speedup':>8} | {'Eff.':>7} | {'Cost (s)':>9} | {'T_o (s)':>9} | {'Amdahl f':>9}"
+    )
+    sep = "-" * len(header)
+    lines = [header, sep]
+
+    for row in rows:
+        sf = row["serial_fraction"]
+        sf_str = "N/A" if sf is None else f"{float(sf):.4f}"
+        lines.append(
+            f"{int(row['n']):>12,d} | "
+            f"{int(row['p']):>3d} | "
+            f"{float(row['t_s']):>9.5f} | "
+            f"{float(row['t_p']):>9.5f} | "
+            f"{float(row['speedup']):>8.3f} | "
+            f"{float(row['efficiency']):>7.3f} | "
+            f"{float(row['cost']):>9.5f} | "
+            f"{float(row['total_overhead']):>9.5f} | "
+            f"{sf_str:>9}"
+        )
+
+    return "\n".join(lines)
+
+
+def print_metrics_table(rows: Sequence[dict[str, float | int | str | None]]) -> None:
+    """Print the formatted metrics table to stdout."""
+    print("\n=== Parallel Performance Metrics Summary ===")
+    print(format_metrics_table(rows))
+
+
+def estimate_isoefficiency_problem_sizes(
+    rows: Sequence[dict[str, float | int | str | None]],
+    target_efficiency: float = 0.6,
+) -> list[dict[str, float | int | str]]:
+    """Estimate the minimum problem size n needed to maintain E >= target_efficiency as p doubles.
+
+    Uses the isoefficiency condition T_S >= (E / (1 - E)) * T_o together with
+    empirical efficiency interpolation across measured problem sizes n and
+    log-linear scaling extrapolation when p doubles beyond measured counts.
+    """
+    if not (0.0 < target_efficiency < 1.0):
+        raise ValueError(f"target_efficiency must be in (0, 1), got {target_efficiency}")
+
+    by_p: dict[int, list[dict[str, float | int | str | None]]] = defaultdict(list)
+    for row in rows:
+        p = int(row["p"])
+        if p > 1:
+            by_p[p].append(row)
+
+    k_factor = target_efficiency / (1.0 - target_efficiency)
+    estimates: list[dict[str, float | int | str]] = []
+    fit_points: list[tuple[float, float]] = []
+
+    for p in sorted(by_p):
+        pts = sorted(by_p[p], key=lambda r: int(r["n"]))
+        n_est: int | None = None
+        method = ""
+
+        # Check if observed efficiencies bracket target_efficiency
+        for idx in range(len(pts) - 1):
+            n1, e1 = int(pts[idx]["n"]), float(pts[idx]["efficiency"])
+            n2, e2 = int(pts[idx + 1]["n"]), float(pts[idx + 1]["efficiency"])
+            if e1 < target_efficiency <= e2 and e2 > e1:
+                frac = (target_efficiency - e1) / (e2 - e1)
+                log_n = math.log10(n1) + frac * (math.log10(n2) - math.log10(n1))
+                n_est = int(round(10.0**log_n))
+                method = "interpolated"
+                break
+
+        if n_est is None:
+            smallest = pts[0]
+            largest = pts[-1]
+            if float(smallest["efficiency"]) >= target_efficiency:
+                # Already above target at smallest n; estimate threshold via T_S = K * T_o
+                n_small = int(smallest["n"])
+                t_s_small = float(smallest["t_s"])
+                t_o_small = max(float(smallest["total_overhead"]), 1e-9)
+                sec_per_sample = t_s_small / n_small
+                n_est = max(1, int(round((k_factor * t_o_small) / sec_per_sample)))
+                method = "isoefficiency_bound"
+            else:
+                # Still below target at largest n; project via T_S = K * T_o
+                n_large = int(largest["n"])
+                t_s_large = float(largest["t_s"])
+                t_o_large = max(float(largest["total_overhead"]), 1e-9)
+                sec_per_sample = t_s_large / n_large
+                n_est = int(round((k_factor * t_o_large) / sec_per_sample))
+                method = "extrapolated_overhead"
+
+        estimates.append({"p": p, "min_n": n_est, "method": method})
+        fit_points.append((math.log2(p), math.log10(max(n_est, 1))))
+
+    # Project one doubling step beyond the largest measured p (e.g., p=8 -> p=16)
+    if fit_points:
+        max_p = max(int(e["p"]) for e in estimates)
+        next_p = max_p * 2
+        if len(fit_points) >= 2:
+            xs = [pt[0] for pt in fit_points]
+            ys = [pt[1] for pt in fit_points]
+            x_mean = statistics.mean(xs)
+            y_mean = statistics.mean(ys)
+            denom = sum((x - x_mean) ** 2 for x in xs)
+            slope = (
+                sum((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys)) / denom
+                if denom > 0
+                else 1.0
+            )
+            intercept = y_mean - slope * x_mean
+            proj_n = int(round(10.0 ** (intercept + slope * math.log2(next_p))))
+        else:
+            proj_n = int(estimates[-1]["min_n"]) * 2
+        estimates.append({"p": next_p, "min_n": proj_n, "method": "doubled_p_projection"})
+
+    return estimates
+
+
+def format_isoefficiency_report(
+    estimates: Sequence[dict[str, float | int | str]],
+    target_efficiency: float = 0.6,
+) -> str:
+    """Format the Bonus E >= 0.6 scaling estimate for terminal output."""
+    k_factor = target_efficiency / (1.0 - target_efficiency)
+    lines = [
+        f"\n=== Bonus: Isoefficiency Scaling Estimate (E >= {target_efficiency:.1f}) ===",
+        f"Condition: E = T_S / (T_S + T_o) >= {target_efficiency:.1f}  <=>  T_S >= {k_factor:.2f} * T_o",
+        f"{'p':>4} | {'Estimated Min n':>18} | {'Growth vs Prev p':>16} | {'Basis'}",
+        "-" * 68,
+    ]
+    prev_n: int | None = None
+    for item in estimates:
+        p = int(item["p"])
+        min_n = int(item["min_n"])
+        growth = "-" if prev_n is None or prev_n == 0 else f"{min_n / prev_n:.2f}x"
+        lines.append(
+            f"{p:>4d} | {min_n:>18,d} | {growth:>16} | {item['method']}"
+        )
+        prev_n = min_n
+    return "\n".join(lines)
+
+
+def run_metrics(
+    raw_csv: Path = DEFAULT_RAW_CSV,
+    metrics_csv: Path = DEFAULT_METRICS_CSV,
+    target_efficiency: float = 0.6,
+) -> list[dict[str, float | int | str | None]]:
+    """Compute all metrics, write results/metrics.csv, and print tables."""
+    rows = compute_metrics_rows(raw_csv=raw_csv)
+    saved = save_metrics_csv(rows, output_csv=metrics_csv)
+    print_metrics_table(rows)
+    estimates = estimate_isoefficiency_problem_sizes(
+        rows, target_efficiency=target_efficiency
+    )
+    print(format_isoefficiency_report(estimates, target_efficiency=target_efficiency))
+    print(f"\nSaved metrics table to {saved}")
+    return rows
+
+
+def main() -> None:
+    _ = run_metrics()
+
+
+if __name__ == "__main__":
+    main()
