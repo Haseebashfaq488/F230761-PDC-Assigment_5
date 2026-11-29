@@ -23,7 +23,7 @@
 
 ### Phase 1 — Repository Setup & Serial Baseline (Session 1, T + 0h)
 - Initialize repository layout (`src/`, `results/`, `figures/`), `.gitignore`, `requirements.txt`, `PHASES.md`, and initial `README.md`.
-- Implement the fastest single-threaded serial Monte-Carlo $\pi$ estimator in `src/main.py` using chunked `numpy.random.Generator(PCG64)` to achieve C-speed RNG + vectorized distance evaluation with bounded memory.
+- Implement the fastest single-threaded serial Monte-Carlo $\pi$ estimator in `src/main.py` using `numpy.random.Generator(SFC64)` with preallocated cache-sized buffers and in-place vectorized distance evaluation for bounded memory and minimal allocation overhead.
 - Verify serial accuracy ($\pi \approx 3.14159$) and baseline timing behavior across $n \in \{10^6, 10^7, 10^8\}$.
 - **Commits:**
   1. `Initialize repository structure, dependencies, and 6-phase roadmap`

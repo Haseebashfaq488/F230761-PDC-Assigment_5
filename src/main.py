@@ -5,8 +5,9 @@ Workload (Option 3):
     in the unit square [0, 1) x [0, 1).
 
 Phase 1 implements the fastest single-threaded serial implementation (T_S)
-using chunked NumPy PCG64 generation and vectorized unit-circle checks so
-memory usage stays bounded even at n = 10^8.
+using NumPy's high-throughput SFC64 BitGenerator, preallocated L3-cache-sized
+buffers, and in-place vectorized arithmetic so peak memory stays ~2 MB while
+avoiding per-batch allocator overhead even at n = 10^8.
 """
 
 from __future__ import annotations
@@ -21,28 +22,35 @@ import numpy as np
 WORKLOAD_NAME = "monte_carlo_pi"
 PROBLEM_SIZES: tuple[int, ...] = (10**6, 10**7, 10**8)
 DEFAULT_REPEATS = 5
-CHUNK_SIZE = 1_000_000
+CHUNK_SIZE = 131_072
 
 
 def count_points_inside_circle(n: int, seed: int | np.random.SeedSequence = 42) -> int:
     """Count how many of n random points in [0, 1)^2 fall inside the unit quarter-circle.
 
-    Processes samples in fixed-size chunks so peak memory stays ~16 MB per worker
-    regardless of n.
+    Reuses preallocated cache-friendly float64 buffers and in-place vectorized
+    operations so memory stays ~2 MB per worker and allocator overhead is avoided.
     """
     if n <= 0:
         raise ValueError(f"Sample count n must be positive, got {n}")
 
-    rng = np.random.Generator(np.random.PCG64(seed))
+    rng = np.random.Generator(np.random.SFC64(seed))
+    buf_len = min(n, CHUNK_SIZE)
+    x = np.empty(buf_len, dtype=np.float64)
+    y = np.empty(buf_len, dtype=np.float64)
     inside = 0
     remaining = n
 
     while remaining > 0:
         batch = min(remaining, CHUNK_SIZE)
-        x = rng.random(batch, dtype=np.float64)
-        y = rng.random(batch, dtype=np.float64)
-        # Count points with x^2 + y^2 <= 1.0 without allocating extra boolean copy via count_nonzero
-        inside += int(np.count_nonzero(x * x + y * y <= 1.0))
+        xb = x[:batch]
+        yb = y[:batch]
+        rng.random(batch, dtype=np.float64, out=xb)
+        rng.random(batch, dtype=np.float64, out=yb)
+        xb *= xb
+        yb *= yb
+        xb += yb
+        inside += int(np.count_nonzero(xb <= 1.0))
         remaining -= batch
 
     return inside
