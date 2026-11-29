@@ -14,14 +14,18 @@ Implements both:
 from __future__ import annotations
 
 import argparse
+import csv
 import multiprocessing
 import multiprocessing.pool
+from pathlib import Path
 import statistics
 import time
 from typing import Sequence
 
 import numpy as np
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_RAW_CSV = REPO_ROOT / "results" / "raw_timings.csv"
 WORKLOAD_NAME = "monte_carlo_pi"
 PROBLEM_SIZES: tuple[int, ...] = (10**6, 10**7, 10**8)
 PROCESS_COUNTS: tuple[int, ...] = (1, 2, 4, 8)
@@ -143,6 +147,91 @@ def benchmark_serial(
     return rows
 
 
+def benchmark_parallel(
+    problem_sizes: Sequence[int] = PROBLEM_SIZES,
+    process_counts: Sequence[int] = PROCESS_COUNTS,
+    repeats: int = DEFAULT_REPEATS,
+    base_seed: int = 2026,
+) -> list[dict[str, float | int | str]]:
+    """Run timed parallel trials for each (n, p) pair and return raw timing rows."""
+    if repeats <= 0:
+        raise ValueError(f"repeats must be positive, got {repeats}")
+
+    rows: list[dict[str, float | int | str]] = []
+    print(f"\nWorkload: {WORKLOAD_NAME} (Parallel T_P sweep)")
+    print(f"{'p':>4} | {'n':>12} | {'Median T_P (s)':>14} | {'Last pi est':>12}")
+    print("-" * 52)
+
+    for p in process_counts:
+        with multiprocessing.Pool(processes=p) as pool:
+            # Warm up all worker processes and NumPy imports before timed trials
+            _ = estimate_pi_parallel(max(p * 10_000, 10_000), p=p, seed=base_seed, pool=pool)
+            for n in problem_sizes:
+                run_times: list[float] = []
+                pi_est = 0.0
+                for run_idx in range(1, repeats + 1):
+                    t0 = time.perf_counter()
+                    pi_est = estimate_pi_parallel(
+                        n, p=p, seed=base_seed + run_idx, pool=pool
+                    )
+                    elapsed = time.perf_counter() - t0
+                    run_times.append(elapsed)
+                    rows.append(
+                        {
+                            "workload": WORKLOAD_NAME,
+                            "n": n,
+                            "p": p,
+                            "run": run_idx,
+                            "time_sec": elapsed,
+                        }
+                    )
+                med = statistics.median(run_times)
+                print(f"{p:>4d} | {n:>12,d} | {med:>14.6f} | {pi_est:>12.6f}")
+
+    return rows
+
+
+def save_raw_timings(
+    rows: Sequence[dict[str, float | int | str]],
+    output_csv: Path = DEFAULT_RAW_CSV,
+) -> Path:
+    """Write raw benchmark measurements to CSV with required schema."""
+    output_csv.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = ["workload", "n", "p", "run", "time_sec"]
+    with output_csv.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(
+                {
+                    "workload": row["workload"],
+                    "n": row["n"],
+                    "p": row["p"],
+                    "run": row["run"],
+                    "time_sec": f"{float(row['time_sec']):.8f}",
+                }
+            )
+    return output_csv
+
+
+def run_benchmarks(
+    problem_sizes: Sequence[int] = PROBLEM_SIZES,
+    process_counts: Sequence[int] = PROCESS_COUNTS,
+    repeats: int = DEFAULT_REPEATS,
+    output_csv: Path = DEFAULT_RAW_CSV,
+) -> Path:
+    """Execute full serial + parallel benchmark sweep and save raw_timings.csv."""
+    serial_rows = benchmark_serial(problem_sizes=problem_sizes, repeats=repeats)
+    parallel_rows = benchmark_parallel(
+        problem_sizes=problem_sizes,
+        process_counts=process_counts,
+        repeats=repeats,
+    )
+    saved = save_raw_timings([*serial_rows, *parallel_rows], output_csv=output_csv)
+    print(f"\nSaved {len(serial_rows) + len(parallel_rows)} raw runs to {saved}")
+    return saved
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Parallel Performance Analyzer (Monte-Carlo pi)"
@@ -165,7 +254,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if args.parallel_check:
+    if args.serial_check:
+        _ = benchmark_serial(repeats=args.repeats)
+    elif args.parallel_check:
         test_n = 10_000_000
         print(f"Workload: {WORKLOAD_NAME} (Parallel check, n = {test_n:,d})")
         for p in PROCESS_COUNTS:
@@ -174,7 +265,7 @@ def main() -> None:
             elapsed = time.perf_counter() - t0
             print(f"  p={p} | time={elapsed:.6f}s | pi={pi_est:.6f}")
     else:
-        _ = benchmark_serial(repeats=args.repeats)
+        _ = run_benchmarks(repeats=args.repeats)
 
 
 if __name__ == "__main__":
